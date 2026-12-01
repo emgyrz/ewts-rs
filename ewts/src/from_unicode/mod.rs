@@ -3,9 +3,8 @@ mod syllable;
 #[cfg(test)]
 mod tests;
 
-use crate::dict::{NOT_EQUIVALENT, Sign, Syntax, is_apostrophe};
+use crate::dict::{NOT_EQUIVALENT, Sign, Syntax, is_apostrophe, is_tibetan_block};
 use maps::UnicodeToEwtsMaps;
-use maps::is_tibetan_block;
 use std::fmt::{self, Write};
 use std::sync::LazyLock;
 use syllable::push_tsekbar;
@@ -76,12 +75,13 @@ fn convert_with(maps: &UnicodeToEwtsMaps, src: &str) -> UnicodeToEwts {
                 i += 1;
             }
             // A typographic apostrophe would read as "'", so it goes in the brackets too.
-            _ if c.is_ascii() || is_apostrophe(c) => {
+            _ if c.is_ascii() || is_apostrophe(c) || (!is_tibetan_block(c) && !c.is_whitespace()) => {
                 // Spaces between words stay inside the brackets: "[New York]", not "[New]_[York]".
                 let len = span(&|c| {
                     c == ' '
                         || is_apostrophe(c)
                         || (c.is_ascii() && !maps.plain_ascii[c as usize] && maps.sign(c).is_none())
+                        || (!c.is_ascii() && !is_tibetan_block(c))
                 });
                 let run = &chars[i..i + len];
                 let trailing_spaces = run.iter().rev().take_while(|&&c| c == ' ').count();
@@ -106,8 +106,9 @@ fn convert_with(maps: &UnicodeToEwtsMaps, src: &str) -> UnicodeToEwts {
                 push_escape(&mut out, c);
                 i += 1;
             }
+            // Non-ASCII spaces are valid EWTS.
             _ => {
-                let len = span(&|c| !c.is_ascii() && !is_tibetan_block(c) && !is_apostrophe(c));
+                let len = span(&|c| !c.is_ascii() && !is_tibetan_block(c) && c.is_whitespace());
                 out.extend(&chars[i..i + len]);
                 i += len;
             }

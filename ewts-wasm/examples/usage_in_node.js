@@ -1,15 +1,9 @@
-const fs = require('fs')
-const path = require('path')
+import { readFile } from 'node:fs/promises'
+import { ewtsToUnicode } from 'ewts'
 
-const {ewtsToUnicode} = require('ewts/nodejs')
+const ewtsText = await readFile(new URL('./example_ewts_txt.txt', import.meta.url), 'utf8')
+const { unicode: tibetanText, warnings } = ewtsToUnicode(ewtsText)
 
-fs.promises.readFile(path.resolve(__dirname, './example_ewts_txt.txt'))
-  .then((src) => {
-    const ewtsText = src.toString()
-    const {unicode: tibetanText, warnings} = ewtsToUnicode(ewtsText)
-
-    console.log('Input text is:\n', ewtsText)
-    console.log('And converted is:\n', tibetanText)
-    console.log('Warnings:', warnings)
-  })
-
+console.log('Input text is:\n', ewtsText)
+console.log('And converted is:\n', tibetanText)
+console.log('Warnings:', warnings)

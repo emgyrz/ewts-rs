@@ -8,7 +8,7 @@ cdef extern from *:
 
   # What a warning is about. The first five come from `ewts_to_unicode`, the rest from `unicode_to_ewts`.
   cdef enum EwtsWarningKind:
-    # An ASCII char that means nothing in EWTS, copied as is.
+    # A char that means nothing in EWTS (`q`, `ж`), copied as is.
     EwtsWarningKind_NotEwts,
     # A backslash with nothing after it, or a bad `\u` / `\U` escape; copied as is.
     EwtsWarningKind_BadEscape,

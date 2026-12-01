@@ -1,4 +1,6 @@
-use crate::dict::{Con, ConSpec, Final, PRECOMPOSED, Sign, Sym, Syntax, Vowel};
+use crate::dict::{
+    Con, ConSpec, Final, PRECOMPOSED, Sign, Sym, Syntax, TIBETAN_FIRST, TIBETAN_LAST, Vowel, is_tibetan_block,
+};
 
 pub(crate) struct UnicodeToEwtsMaps {
     // Dictionary entries by their Unicode char: Tibetan ones by offset in the block, the rest (a space) in a list.
@@ -122,14 +124,8 @@ impl UnicodeToEwtsMaps {
     }
 }
 
-const TIBETAN_FIRST: char = '\u{0f00}';
-const TIBETAN_LAST: char = '\u{0fff}';
 const TIBETAN_BLOCK_LEN: usize = (TIBETAN_LAST as usize) - (TIBETAN_FIRST as usize) + 1;
 
 fn tibetan_offset(c: char) -> Option<usize> {
     is_tibetan_block(c).then(|| (c as usize) - (TIBETAN_FIRST as usize))
-}
-
-pub(super) fn is_tibetan_block(c: char) -> bool {
-    (TIBETAN_FIRST..=TIBETAN_LAST).contains(&c)
 }

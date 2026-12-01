@@ -441,8 +441,17 @@ impl Sign {
 // Chars in PRECOMPOSED whose parts are not canonically equivalent to them.
 pub(crate) static NOT_EQUIVALENT: &[char] = &['\u{0f00}', '\u{0f77}', '\u{0f79}'];
 
+pub(crate) const TIBETAN_FIRST: char = '\u{0f00}';
+pub(crate) const TIBETAN_LAST: char = '\u{0fff}';
+
+pub(crate) fn is_tibetan_block(c: char) -> bool {
+    (TIBETAN_FIRST..=TIBETAN_LAST).contains(&c)
+}
+
 // Typographic apostrophes read as "'"
-pub(crate) static APOSTROPHES: &[char] = &['\u{02bc}', '\u{02b9}', '\u{2018}', '\u{2019}', '\u{02be}'];
+pub(crate) static APOSTROPHES: &[char] = &[
+    '\u{02bc}', '\u{02b9}', '\u{2018}', '\u{2019}', '\u{02be}', '\u{00b4}',
+];
 
 pub(crate) fn is_apostrophe(c: char) -> bool {
     APOSTROPHES.contains(&c)

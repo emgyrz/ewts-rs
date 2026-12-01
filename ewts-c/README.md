@@ -52,7 +52,7 @@ Each `EwtsWarning` has `kind`, `pos` and `len` (byte offset and length of the fr
 and `ch` (the Unicode code point at `pos`).
 
 `ewts_to_unicode` gives:
-- `NotEwts`: an ASCII char that means nothing in EWTS, copied as is.
+- `NotEwts`: a char that means nothing in EWTS (`q`, `ж`), copied as is.
 - `BadEscape`: a backslash with nothing after it, or a bad `\u` / `\U` escape; copied as is.
 - `UnclosedBracket`: a `[` with no `]`; the rest of the input is non-Tibetan text.
 - `StrayDot`: a `.` that is neither between two letters nor before a vowel; it does nothing.

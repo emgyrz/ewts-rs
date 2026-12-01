@@ -33,14 +33,13 @@
 //! equivalent to it (`ༀ` gives `oM`, which gives `ཨོཾ`).
 //!
 //! Precomposed chars come back as their canonically equivalent parts: `གྷ` (U+0F43) gives `g+ha`, which gives
-//! `ག` + `ྷ`. Non-Tibetan text is kept: ASCII other than line breaks and tabs is put in `[...]`, other text
-//! stays as is.
+//! `ག` + `ྷ`. Non-Tibetan text is kept and put in `[...]`, except line breaks, tabs and non-ASCII spaces.
 //!
 //! The other way round is not guaranteed: EWTS has several spellings for the same text, and [`unicode_to_ewts`]
 //! gives the usual one (`k+ya` gives `ཀྱ`, which gives `kya`).
 //!
 //! # Typographic apostrophes
-//! `ʼ` `ʹ` `‘` `’` `ʾ`, which word processors often put instead of `'`, are read as `'`: `ba’i` gives `བའི`.
+//! `ʼ` `ʹ` `‘` `’` `ʾ` `´`, which word processors often put instead of `'`, are read as `'`: `ba’i` gives `བའི`.
 //! Inside `[...]` they are kept as is. [`unicode_to_ewts`] puts them in brackets (`ka[’]`), so its result
 //! converts back exactly.
 
@@ -68,7 +67,8 @@ pub use from_unicode::{UnicodeToEwts, UnicodeWarning, UnicodeWarningKind};
 ///   work inside them.
 /// - `\uXXXX` / `\UXXXXXXXX` is the char with that hex code; a backslash before any other char gives that char.
 /// - A `+` that is not between letters or vowels is kept as is.
-/// - Non-ASCII text is copied as is, except [typographic apostrophes](crate#typographic-apostrophes).
+/// - Other text is copied as is, except [typographic apostrophes](crate#typographic-apostrophes); outside `[...]`
+///   only Tibetan Unicode and spaces are copied without a warning.
 ///
 /// ```
 /// use ewts::EwtsWarningKind;

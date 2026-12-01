@@ -27,20 +27,18 @@ npm install ewts
 ```
 
 ## Usage
-The main module (`ewts`, i.e. `ewts/index.js`) is for bundlers (webpack, rollup, etc.).
-Without a bundler, import `ewts/nodejs` in Node.js or `ewts/web` in the browser.
+The package is an ES module, built by [wasm-pack](https://rustwasm.github.io/wasm-pack/) with `--target web`.
+Call the default export, `init()`, once before the other functions: in the browser it loads the wasm file next to
+the module (bundlers that handle `new URL('…', import.meta.url)`, like Vite, copy it themselves). In Node.js the wasm
+is loaded at import and `init()` does nothing, so the same code works in both.
 
-The submodules are built by [wasm-pack](https://rustwasm.github.io/wasm-pack/book/commands/build.html#target)
-with different targets:
-- `ewts`(`ewts/index.js` etc.) built with `--target bundler` flag
-- `ewts/nodejs` with `--target nodejs`
-- and `ewts/web` built with `--target web` flag
-
+Where the wasm file is served from elsewhere (esbuild, a CDN), pass its URL: `init({ module_or_path: url })`;
+the file is `ewts/index_bg.wasm`.
 
 ```javascript
-import {ewtsToUnicode, unicodeToEwts} from 'ewts'
-//                                  or from 'ewts/nodejs'
-//                                  or from 'ewts/web'
+import init, {ewtsToUnicode, unicodeToEwts} from 'ewts'
+
+await init()
 
 const {unicode, warnings} = ewtsToUnicode("oM ma Ni pad+me hU~M/")
 console.log(unicode)
@@ -75,8 +73,11 @@ Examples are stored at [./examples](https://github.com/emgyrz/ewts-rs/blob/maste
 To view it at work do:
 ```sh
 git clone https://github.com/emgyrz/ewts-rs.git
-cd ewts-rs/ewts-wasm/examples
+cd ewts-rs/ewts-wasm
 
+# builds the package into ./pkg; the examples use it
+./build.sh
+cd examples
 npm i
 
 # prints to console conversion result

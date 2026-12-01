@@ -3,6 +3,28 @@
 All notable changes to ewts-rs: the `ewts` Rust library, `ewts-cli`, `ewts-c` and the npm package `ewts`
 (`ewts-wasm`). All of them are versioned together since 1.0.0.
 
+## [1.1.0] - 2026-12-01
+
+### Added
+
+- `´` (U+00B4, acute accent) is read as `'` too, like the other typographic apostrophes: `mda´` gives `མདའ`.
+
+### Fixed
+
+- `ewts_to_unicode` gave no `NotEwts` warning for non-ASCII chars outside the Tibetan block (`ж`, `—`); Tibetan
+  Unicode and spaces are still copied without one.
+- `unicode_to_ewts` puts such text in `[...]` (`ཀ་привет` gives `ka [привет]`), so its result has no warnings.
+- npm: the bugs of `ewts/web` and `ewts/nodejs` in 1.0.1 are gone with them (see Changed): TypeScript mixed up their
+  types, `import 'ewts/nodejs'` failed in Node.js without a bundler, `@ts-self-types` pointed to a missing file.
+
+### Changed
+
+- npm, **breaking**: one build for all environments, `--target web`, instead of three (bundler, Node.js, web);
+  the package is 43 kB packed instead of 110 kB. Import everything from `ewts` and call `await init()` once before
+  the other functions: it loads the wasm in the browser and does nothing in Node.js, where the wasm is loaded at
+  import. `ewts/nodejs` and `ewts/web` are gone. Vite needs no wasm plugin for it.
+- npm: only `ewts` and `ewts/index_bg.wasm` can be imported (`exports`).
+
 ## [1.0.0] - 2026-12-01
 
 ### Added
@@ -79,4 +101,5 @@ Package and README fixes.
 
 First version: EWTS → Unicode as a Rust library and a CLI.
 
+[1.1.0]: https://github.com/emgyrz/ewts-rs/compare/1.0.0...1.1.0
 [1.0.0]: https://github.com/emgyrz/ewts-rs/compare/0.1.4...1.0.0

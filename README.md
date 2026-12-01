@@ -33,11 +33,10 @@ Can be used:
   (`ཀིྱ` gives `kyi`, which gives `ཀྱི`), with `NotEquivalent` a char comes back as chars that are not canonically
   equivalent to it (`ༀ` gives `oM`, which gives `ཨོཾ`).
   Precomposed chars come back as their canonically equivalent parts: `གྷ` (U+0F43) gives `g+ha`, which gives
-  `ག` + `ྷ`. Non-Tibetan text is kept: ASCII other than line breaks and tabs is put in `[...]`, other text
-  stays as is.
+  `ག` + `ྷ`. Non-Tibetan text is kept and put in `[...]`, except line breaks, tabs and non-ASCII spaces.
 - The converter does not fix the input: if it is written incorrectly, the result has incorrect characters.
   Both directions report what looks wrong in `warnings` (see below), with the position in the source.
-- The one exception: typographic apostrophes `ʼ` `ʹ` `‘` `’` `ʾ`, which word processors often put instead of `'`,
+- The one exception: typographic apostrophes `ʼ` `ʹ` `‘` `’` `ʾ` `´`, which word processors often put instead of `'`,
   are read as `'`: `ba’i` gives `བའི`. Inside `[...]` they are kept as is. `unicode_to_ewts` puts
   them in brackets (`ka[’]`), so its result converts back exactly.
 
@@ -45,7 +44,7 @@ The kinds of warnings are the same in Rust, C and JS; the CLI prints them as tex
 
 | Kind | Source | Meaning | Lossy |
 |---|---|---|---|
-| `NotEwts` | EWTS | An ASCII char that means nothing in EWTS (`q`, `,`); copied as is | |
+| `NotEwts` | EWTS | A char that means nothing in EWTS (`q`, `,`, `ж`); copied as is | |
 | `BadEscape` | EWTS | A backslash with nothing after it, or a bad `\u` / `\U` escape; copied as is | |
 | `UnclosedBracket` | EWTS | A `[` with no `]`: the rest of the input is non-Tibetan text | |
 | `StrayDot` | EWTS | A `.` that is neither between two letters nor before a vowel; it does nothing | |
@@ -139,7 +138,9 @@ npm install ewts
 
 #### Usage
 ```javascript
-import {ewtsToUnicode, unicodeToEwts} from 'ewts'
+import init, {ewtsToUnicode, unicodeToEwts} from 'ewts'
+
+await init() // loads the wasm in the browser; does nothing in Node.js
 
 const {unicode, warnings} = ewtsToUnicode("oM ma Ni pad+me hU~M/")
 console.log(unicode)

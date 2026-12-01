@@ -8,7 +8,8 @@ use std::fmt;
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EwtsWarningKind {
-    /// An ASCII char that means nothing in EWTS, copied as is: `q`, `,`, a `]` with no `[`.
+    /// A char that means nothing in EWTS, copied as is: `q`, `,`, a `]` with no `[`, a non-ASCII char outside the
+    /// Tibetan block (`ж`); spaces are fine.
     NotEwts,
     /// A backslash with nothing after it, or a `\u` / `\U` without 4 / 8 hex digits; copied as is.
     BadEscape,
@@ -89,6 +90,13 @@ impl EwtsWarnings {
         }
     }
 
+    // A non-ASCII char outside the Tibetan block; spaces are fine outside "[...]" too.
+    pub(crate) fn check_non_ascii(&mut self, token: usize, offset: usize, c: char) {
+        if !c.is_whitespace() {
+            self.push(EwtsWarningKind::NotEwts, token, offset);
+        }
+    }
+
     // A bad escape at `offset` in a "[...]" token.
     pub(crate) fn bad_escape_in_bracket(&mut self, token: usize, offset: usize) {
         self.push(EwtsWarningKind::BadEscape, token, offset);
@@ -122,10 +130,10 @@ impl EwtsWarnings {
             .map(|(kind, token, offset)| {
                 let pos = starts[token] + offset;
                 let ch = src[pos..].chars().next().unwrap_or(char::REPLACEMENT_CHARACTER);
-                let len = if kind == EwtsWarningKind::BadEscape {
-                    bad_escape_len(&src.as_bytes()[pos..])
-                } else {
-                    starts.get(token + 1).map_or(src.len(), |&next| next) - pos
+                let len = match kind {
+                    EwtsWarningKind::BadEscape => bad_escape_len(&src.as_bytes()[pos..]),
+                    EwtsWarningKind::NotEwts => ch.len_utf8(),
+                    _ => starts.get(token + 1).map_or(src.len(), |&next| next) - pos,
                 };
                 EwtsWarning { kind, pos, ch, len }
             })
@@ -178,6 +186,10 @@ mod tests {
             ("kqa", &[(NotEwts, 1, "q")]),
             ("a]b", &[(NotEwts, 1, "]")]),
             ("ཀ q", &[(NotEwts, 4, "q")]),
+            ("ཀ\u{a0}ཁ", &[]),
+            ("kaпр", &[(NotEwts, 2, "п"), (NotEwts, 4, "р")]),
+            ("ཀж ka—", &[(NotEwts, 3, "ж"), (NotEwts, 8, "—")]),
+            ("ba’i [ж] \\ж", &[]),
             ("\\u0fzz", &[(BadEscape, 0, "\\u0fzz")]),
             ("\\U00f", &[(BadEscape, 0, "\\U00f")]),
             ("\\u+f40", &[(BadEscape, 0, "\\u")]),

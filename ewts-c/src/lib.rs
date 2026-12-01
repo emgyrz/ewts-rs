@@ -23,7 +23,7 @@ use std::ptr;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub enum EwtsWarningKind {
-    /// An ASCII char that means nothing in EWTS, copied as is.
+    /// A char that means nothing in EWTS (`q`, `ж`), copied as is.
     NotEwts,
     /// A backslash with nothing after it, or a bad `\u` / `\U` escape; copied as is.
     BadEscape,

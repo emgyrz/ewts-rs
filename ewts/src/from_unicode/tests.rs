@@ -38,7 +38,11 @@ fn ute_same_ewts() {
 #[test]
 fn ute_non_tibetan() {
     let data = [
-        ("ཀ་привет", "ka привет"),
+        // Non-ASCII text that is not Tibetan goes in brackets: `ewts_to_unicode` would warn about it.
+        ("ཀ་привет", "ka [привет]"),
+        ("Hello мир ཀ", "[Hello мир]_ka"),
+        ("ཀ\u{a0}ཁ \u{a0}", "ka\u{a0}kha_\u{a0}"),
+        ("ཀ\u{a0}ж\u{a0}", "ka\u{a0}[ж\u{a0}]"),
         ("ཀ་2024", "ka [2024]"),
         ("ཀ abc ཁ", "ka_[abc]_kha"),
         ("u U", "[u U]"),
@@ -55,7 +59,7 @@ fn ute_non_tibetan() {
         ("\u{f71}\u{f72}", "\\u0f71\\u0f72"),
         ("don\u{2019}t ཀ", "[don\u{2019}t]_ka"),
         ("ཀ\u{2019}", "ka[\u{2019}]"),
-        ("ཀ་привет\u{2019}", "ka привет[\u{2019}]"),
+        ("ཀ་привет\u{2019}", "ka [привет\u{2019}]"),
     ];
 
     for (unicode, ewts) in data {
@@ -262,7 +266,7 @@ fn ute_warning_positions() {
 #[test]
 fn ute_round_trip_mixed_input() {
     let mut alphabet: Vec<char> = ('\u{0f00}'..='\u{0fff}').chain(' '..='~').collect();
-    alphabet.extend("\n\t\r\u{2bc}\u{2b9}\u{2018}\u{2019}\u{2be}ж😀\u{200b}".chars());
+    alphabet.extend("\n\t\r\u{2bc}\u{2b9}\u{2018}\u{2019}\u{2be}\u{b4}ж😀\u{200b}".chars());
     let mut rng = Rng(0x5DEE_CE66_D1CE_4E5B);
 
     for _ in 0..random_iterations(100_000) {

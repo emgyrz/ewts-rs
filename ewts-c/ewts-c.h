@@ -9,7 +9,7 @@
  */
 typedef enum EwtsWarningKind {
   /**
-   * An ASCII char that means nothing in EWTS, copied as is.
+   * A char that means nothing in EWTS (`q`, `ж`), copied as is.
    */
   EwtsWarningKind_NotEwts,
   /**

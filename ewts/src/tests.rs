@@ -191,7 +191,7 @@ fn etu_lower_form_after_first_consonant() {
 // Typographic apostrophes read as "'".
 #[test]
 fn etu_apostrophes() {
-    for a in ['\u{02bc}', '\u{02b9}', '\u{2018}', '\u{2019}', '\u{02be}'] {
+    for a in ['\u{02bc}', '\u{02b9}', '\u{2018}', '\u{2019}', '\u{02be}', '\u{00b4}'] {
         assert_eq!(ewts_to_unicode(&format!("ba{a}i")).unicode, "བའི", "apostrophe: {a:?}");
         assert_eq!(
             ewts_to_unicode(&format!("абв{a}ka")).unicode,

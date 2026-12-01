@@ -1,35 +1,20 @@
 #!/bin/bash
+# Builds the npm package into ./pkg and checks it; `./build.sh --publish` also publishes it.
+# The package is the web build; in Node.js, `exports` gives node.js (from npm/), which initializes it at import.
 
 set -e
+cd "$(dirname "$0")"
 
-rename_main_files () {
-  dir="${1}"
+rm -rf ./pkg
+wasm-pack build --release --no-pack --out-name index --target web --out-dir pkg
+rm pkg/.gitignore
 
-  mv "${dir}/ewts_wasm.js" "${dir}/index.js"
-  mv "${dir}/ewts_wasm.d.ts" "${dir}/index.d.ts"
-}
+cp -rL npm/. README.md LICENSE-APACHE LICENSE-MIT pkg/
+version="$(cargo metadata --no-deps --format-version 1 | node -p 'JSON.parse(require("fs").readFileSync(0)).packages.find(p => p.name === "ewts-wasm").version')"
+(cd pkg && npm pkg set version="${version}" && npm pack --silent)
 
-build_wasm_and_publish () {
-  rm -rf ./pkg || true
-  cargo build --release
+./check_package.mjs "pkg/ewts-${version}.tgz"
 
-  wasm-pack build --target bundler --out-dir pkg --release
-  rename_main_files ./pkg
-
-  wasm-pack build --target nodejs --out-dir pkg/nodejs --release
-  rename_main_files ./pkg/nodejs
-  rm ./pkg/nodejs/README.md ./pkg/nodejs/.gitignore
-
-  wasm-pack build --target web --out-dir pkg/web --release
-  rename_main_files ./pkg/web
-  rm ./pkg/web/README.md ./pkg/web/.gitignore
-
-  ./update_package_json.js
-
-  wasm-pack pack
-  wasm-pack publish
-}
-
-
-build_wasm_and_publish
-
+if [ "${1}" = "--publish" ]; then
+  npm publish "pkg/ewts-${version}.tgz"
+fi

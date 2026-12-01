@@ -1,0 +1,42 @@
+{
+  "name": "ewts",
+  "description": "Converter between EWTS (Extended Wylie Transliteration Scheme) and Tibetan Unicode symbols (wasm lib)",
+  "type": "module",
+  "collaborators": [
+    "Maksim Zommer <emgyrz@gmail.com>"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/emgyrz/ewts-rs.git"
+  },
+  "homepage": "https://tibetan.academy/en/instruments/wylie-converter/",
+  "keywords": [
+    "tibetan",
+    "wylie",
+    "ewts",
+    "transliteration",
+    "unicode"
+  ],
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "node": "./node.js",
+      "default": "./index.js"
+    },
+    "./index_bg.wasm": "./index_bg.wasm"
+  },
+  "sideEffects": [
+    "./node.js",
+    "./snippets/*"
+  ],
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "index_bg.wasm",
+    "node.js",
+    "snippets/",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ]
+}

@@ -1,4 +1,4 @@
-use crate::dict::{Con, ConSpec, Final, Sym, Syntax, Vowel, is_apostrophe};
+use crate::dict::{Con, ConSpec, Final, Sym, Syntax, Vowel, is_apostrophe, is_tibetan_block};
 use crate::ewts_warning::EwtsWarnings;
 use crate::util::unicode_escape;
 use std::{char, ops::Range};
@@ -142,13 +142,23 @@ impl EwtsToUnicodeTokenizer<'_> {
     // A typographic apostrophe is a "'"; other non-ASCII text up to the next ASCII char or apostrophe is kept as is.
     fn get_non_ascii_run(&mut self) -> (Token, usize) {
         let rest = &self.src[self.ind..];
-        let mut chars = rest.char_indices();
-        if let Some((_, c)) = chars.next()
+        if let Some(c) = rest.chars().next()
             && is_apostrophe(c)
         {
             return (Token::Con(Con::A), c.len_utf8());
         }
-        let len = (chars.find(|&(_, c)| c.is_ascii() || is_apostrophe(c))).map_or(rest.len(), |(i, _)| i);
+        let token = self.result.tokens.len();
+        let mut len = rest.len();
+        for (i, c) in rest.char_indices() {
+            if is_tibetan_block(c) {
+                continue;
+            }
+            if c.is_ascii() || is_apostrophe(c) {
+                len = i;
+                break;
+            }
+            self.result.warnings.check_non_ascii(token, i, c);
+        }
 
         self.result.non_tibetan_str_ranges.push(Range {
             start: self.ind,

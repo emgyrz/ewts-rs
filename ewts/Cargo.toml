@@ -1,6 +1,6 @@
 [package]
 name = "ewts"
-version = "1.0.0"
+version = "1.1.0"
 description = "Converter between EWTS (Extended Wylie Transliteration Scheme) and Tibetan Unicode symbols (lib)"
 categories = ["text-processing", "internationalization", "encoding", "localization"]
 authors.workspace = true

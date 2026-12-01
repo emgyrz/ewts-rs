@@ -41,13 +41,12 @@ assert_eq!(result.warnings[0].pos, 1);
   (`ཀིྱ` gives `kyi`, which gives `ཀྱི`), with `NotEquivalent` a char comes back as chars that are not canonically
   equivalent to it (`ༀ` gives `oM`, which gives `ཨོཾ`).
   Precomposed chars come back as their canonically equivalent parts: `གྷ` (U+0F43) gives `g+ha`, which gives
-  `ག` + `ྷ`. Non-Tibetan text is kept: ASCII other than line breaks and tabs is put in `[...]`, other text
-  stays as is.
+  `ག` + `ྷ`. Non-Tibetan text is kept and put in `[...]`, except line breaks, tabs and non-ASCII spaces.
 - The converter does not fix the input: if it is written incorrectly, the result has incorrect characters.
   Both directions report what looks wrong in `warnings`: see
   [`EwtsWarningKind`](https://docs.rs/ewts/latest/ewts/enum.EwtsWarningKind.html) and
   [`UnicodeWarningKind`](https://docs.rs/ewts/latest/ewts/enum.UnicodeWarningKind.html).
-- The one exception: typographic apostrophes `ʼ` `ʹ` `‘` `’` `ʾ`, which word processors often put instead of `'`,
+- The one exception: typographic apostrophes `ʼ` `ʹ` `‘` `’` `ʾ` `´`, which word processors often put instead of `'`,
   are read as `'`: `ba’i` gives `བའི`. Inside `[...]` they are kept as is. `unicode_to_ewts` puts
   them in brackets (`ka[’]`), so its result converts back exactly.
 
