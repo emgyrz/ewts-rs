@@ -118,7 +118,7 @@ $ ewts --help
 
 
 #### Demo
-https://github.com/user-attachments/assets/28f62452-abf4-437f-b973-666a6a36403e
+https://github.com/user-attachments/assets/165687ad-8417-4f4f-a6a3-4429b2063944
 
 
 #### Installation
