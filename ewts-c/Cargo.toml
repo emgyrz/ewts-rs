@@ -1,9 +1,10 @@
 [package]
 name = "ewts-c"
-version = "0.1.1"
-description = "Converter from EWTS (Extended Wylie Transliteration Scheme) to Tibetan Unicode symbols (c lib)"
+version = "1.0.0"
+description = "Converter between EWTS (Extended Wylie Transliteration Scheme) and Tibetan Unicode symbols (c lib)"
 categories = ["text-processing", "internationalization", "encoding", "localization"]
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
@@ -17,7 +18,7 @@ name = "ewts"
 crate-type = ["cdylib"]
 
 [build-dependencies]
-cbindgen = "0.27.0"
+cbindgen = "0.29.4"
 
 [dependencies]
-ewts = {version = "0.1.4", path = "../ewts"}
+ewts = { version = "1.0.0", path = "../ewts" }

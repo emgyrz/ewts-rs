@@ -10,9 +10,15 @@ members = [
 ]
 
 [workspace.package]
-edition = "2021"
-authors = ["Maxim Zommer <emgyrz@gmail.com>"]
+edition = "2024"
+rust-version = "1.88"
+authors = ["Maksim Zommer <emgyrz@gmail.com>"]
 repository = "https://github.com/emgyrz/ewts-rs"
-keywords = ["tibetan", "ewts", "converter"]
-homepage = "https://github.com/emgyrz/ewts-rs"
+keywords = ["tibetan", "wylie", "ewts", "transliteration", "unicode"]
+homepage = "https://tibetan.academy/en/instruments/wylie-converter/"
 license = "MIT OR Apache-2.0"
+
+# One codegen unit and LTO: about 8-9% fewer cycles than the default, which also varies with code layout.
+[profile.release]
+lto = true
+codegen-units = 1

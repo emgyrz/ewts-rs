@@ -1,20 +1,24 @@
 # ewts
 
-WASM-module to convert text from EWTS (Extended Wylie Transliteration Scheme) to Tibetan Unicode symbols
+WASM module to convert text between EWTS (Extended Wylie Transliteration Scheme) and Tibetan Unicode symbols, in both
+directions. EWTS writes Tibetan in Latin letters: `bkra shis bde legs/` is `བཀྲ་ཤིས་བདེ་ལེགས།`.
 
 
 ![emaho](https://github.com/user-attachments/assets/a1d52bcf-70ea-42b9-87d0-0dee860988d9)
-#### [See demo page](https://emgyrz.github.io/ewts-rs/)
+#### [Try it online](https://tibetan.academy/en/instruments/wylie-converter/)
 <br />
 
 
 
-Fully compliant with the standard. See all rules on
-[The Tibetan and Himalayan Library's site](https://www.thlib.org/reference/transliteration/#!essay=/thl/ewts/rules/) 
-and tests on them here in [rules_test.rs](https://github.com/emgyrz/ewts-rs/blob/master/ewts/src/rules_test.rs) file.
+Follows the EWTS rules of
+[The Tibetan and Himalayan Library](https://www.thlib.org/reference/transliteration/#!essay=/thl/ewts/rules/);
+each rule is tested in [rules_test.rs](https://github.com/emgyrz/ewts-rs/blob/master/ewts/src/rules_test.rs).
 
-It is part of set of apps/libs called **ewts-rs**.
-See more [here](https://github.com/emgyrz/ewts-rs)
+Fast: in Node.js 9-17x faster than the JS EWTS converters (jsewts, ewts-js)
+[we compared](https://github.com/emgyrz/ewts-rs/tree/master/bench).
+
+It is part of [ewts-rs](https://github.com/emgyrz/ewts-rs), a set of libs and apps that also has
+a Rust library, a CLI tool and a C library.
 
 
 ## Installation
@@ -23,39 +27,50 @@ npm install ewts
 ```
 
 ## Usage
-Main module in package (`'ewts/index.js`') at this time can only be used with bundlers (webpack, rollup, etc.).
-If you don't use them, you can import submodule that natively supported by nodejs(`ewts/nodejs`) 
-or by browsers (`'ewts/web'`)
+The main module (`ewts`, i.e. `ewts/index.js`) is for bundlers (webpack, rollup, etc.).
+Without a bundler, import `ewts/nodejs` in Node.js or `ewts/web` in the browser.
 
-More info about difference between submodules in `ewts` package can be found 
-on [wasm-pack documentation](https://rustwasm.github.io/wasm-pack/book/commands/build.html#target):
+The submodules are built by [wasm-pack](https://rustwasm.github.io/wasm-pack/book/commands/build.html#target)
+with different targets:
 - `ewts`(`ewts/index.js` etc.) built with `--target bundler` flag
 - `ewts/nodejs` with `--target nodejs`
 - and `ewts/web` built with `--target web` flag
 
 
 ```javascript
-import {EwtsConverter} from 'ewts'
-//                  or from 'ewts/nodejs'
-//                  or from 'ewts/web'
+import {ewtsToUnicode, unicodeToEwts} from 'ewts'
+//                                  or from 'ewts/nodejs'
+//                                  or from 'ewts/web'
 
-const converter = new EwtsConverter()
-
-const ewtsStr = "oM ma Ni pad+me hU~M/"
-
-const tibUnicodeStr = converter.ewtsToUnicode(ewtsStr)
-
-console.log(tibUnicodeStr)
+const {unicode, warnings} = ewtsToUnicode("oM ma Ni pad+me hU~M/")
+console.log(unicode)
 // "ཨོཾ་མ་ཎི་པདྨེ་ཧཱུྃ།"
+
+console.log(unicodeToEwts(unicode).ewts)
+// "oM ma Ni pad+me hU~M/"
 ```
+
+Both functions return a plain object: `{ unicode, warnings }` or `{ ewts, warnings }`.
+Each warning is `{ kind, pos, len, ch }`: `pos` and `len` are UTF-16 indexes, like those of JS strings, so
+`src.slice(pos, pos + len)` is the fragment the warning is about.
+
+```javascript
+const src = "kqa ka^^"
+for (const w of ewtsToUnicode(src).warnings) {
+  console.log(w.kind, src.slice(w.pos, w.pos + w.len))
+}
+// NotEwts q
+// RepeatedFinal ^
+```
+
+Kinds for `ewtsToUnicode`: `NotEwts`, `BadEscape`, `UnclosedBracket`, `StrayDot`, `RepeatedFinal`;
+for `unicodeToEwts`: `SignOrder`, `NotEquivalent`, `NoLetter`, `NoEwts`. `Other` is a kind added in a newer version
+of the Rust library.
+See [the Rust docs](https://docs.rs/ewts/latest/ewts/) for what they mean.
 
 #### Examples
 
-Version built for bundlers is used for demo page:
-[sources](https://github.com/emgyrz/ewts-rs/tree/master/demo)
-and [result](https://emgyrz.github.io/ewts-rs/).
-
-Other examples stored at [./examples](https://github.com/emgyrz/ewts-rs/blob/master/ewts-wasm/examples) dir.
+Examples are stored at [./examples](https://github.com/emgyrz/ewts-rs/blob/master/ewts-wasm/examples) dir.
 
 To view it at work do:
 ```sh
@@ -70,3 +85,7 @@ node ./usage_in_node.js
 # opens browser with simple page where `ewts` is used
 npx http-server . -o "/usage_in_browser_without_bundlers.html"
 ```
+
+## License
+Licensed under either of [Apache License, Version 2.0](https://github.com/emgyrz/ewts-rs/blob/master/LICENSE-APACHE)
+or [MIT license](https://github.com/emgyrz/ewts-rs/blob/master/LICENSE-MIT) at your option.

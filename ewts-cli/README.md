@@ -2,43 +2,65 @@
 
 [![Crates.io Version](https://img.shields.io/crates/v/ewts-cli)](https://crates.io/crates/ewts-cli)
 
-CLI tool to convert text from EWTS (Extended Wylie Transliteration Scheme) to Tibetan Unicode symbols
+CLI tool to convert text between EWTS (Extended Wylie Transliteration Scheme) and Tibetan Unicode symbols, in both
+directions. EWTS writes Tibetan in Latin letters: `bkra shis bde legs/` is `བཀྲ་ཤིས་བདེ་ལེགས།`.
 
-Fully compliant with the standard. See all rules on
-[The Tibetan and Himalayan Library's site](https://www.thlib.org/reference/transliteration/#!essay=/thl/ewts/rules/) 
-and tests on them here in [rules_test.rs](https://github.com/emgyrz/ewts-rs/blob/master/ewts/src/rules_test.rs) file.
+#### [Try it online](https://tibetan.academy/en/instruments/wylie-converter/)
 
-It is part of set of apps/libs called **ewts-rs**.
-See more [here](https://github.com/emgyrz/ewts-rs)
+Follows the EWTS rules of
+[The Tibetan and Himalayan Library](https://www.thlib.org/reference/transliteration/#!essay=/thl/ewts/rules/);
+each rule is tested in [rules_test.rs](https://github.com/emgyrz/ewts-rs/blob/master/ewts/src/rules_test.rs).
+
+It is part of [ewts-rs](https://github.com/emgyrz/ewts-rs), a set of libs and apps that also has
+a Rust library, a wasm module and a C library.
 
 
 #### Example:
 ```sh
-$ ewts --input "bkra shis bde legs/"
+$ ewts "bkra shis bde legs/"
 # བཀྲ་ཤིས་བདེ་ལེགས།
+
+$ ewts --source-type unicode "བཀྲ་ཤིས་བདེ་ལེགས།"
+# bkra shis bde legs/
+
+# without the text argument, the text is read from stdin and written back as is
+$ ewts < text_ewts.txt > text_unicode.txt
+$ echo "bkra shis" | ewts
+# བཀྲ་ཤིས
+
+# warnings go to stderr
+$ ewts "kqa"
+# ཀqཨ
+# warning at byte 1: not EWTS "q"
+
+# text that starts with "-" goes after "--"
+$ ewts -- "-i"
+# ཨྀ
 
 $ ewts --help
 # ...
-# Usage: ewts [OPTIONS] --input <INPUT>
-# 
+# Usage: ewts [OPTIONS] [TEXT]
+#
+# Arguments:
+#   [TEXT]  Text to convert; without it, the text is read from stdin
+#
 # Options:
 #   -s, --source-type <SOURCE_TYPE>  Type of input symbols [default: ewts] [possible values: ewts, unicode]
-#   -i, --input <INPUT>              String to convert
 #   -h, --help                       Print help
 #   -V, --version                    Print version
-
-# to convert file:
-$ ewts -i "$(cat /path/to/your/file.txt)"
 ```
 
 
-#### Usage
+#### Demo
 https://github.com/user-attachments/assets/28f62452-abf4-437f-b973-666a6a36403e
 
 
 #### Installation
-For now only with
+Requires Rust 1.88 or newer.
 ```sh
 cargo install ewts-cli
 ```
 
+## License
+Licensed under either of [Apache License, Version 2.0](https://github.com/emgyrz/ewts-rs/blob/master/LICENSE-APACHE)
+or [MIT license](https://github.com/emgyrz/ewts-rs/blob/master/LICENSE-MIT) at your option.

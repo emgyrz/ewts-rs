@@ -1,35 +1,45 @@
 #!/usr/bin/env node
 
+// Speed of the JS converters and of ewts-rs as wasm:
+// js_tools_bench.js <EWTS file> <Unicode file> <ewts-wasm built with `wasm-pack --target nodejs`>
+
 const fs = require('fs')
 const path = require('path')
 
 const jsewts = require('jsewts')
-const tibEwtsConverterMod = require('tibetan-ewts-converter')
-const ewtsWasm = require('ewts/nodejs')
+const { EwtsConverter } = require('tibetan-ewts-converter')
 
-const ewtsText = fs.readFileSync(path.join(__dirname, './sample_ewts_text.txt')).toString()
-const fSize = fs.statSync('./sample_ewts_text.txt').size
-const ITERATION_COUNT = 33
+// The same in all the benchmarks: untimed warm-up runs for at least 3 s (the JIT compilers need it), then timed runs.
+const WARMUP = 5
+const WARMUP_SECONDS = 3
+const RUNS = 30
 
-run('jsewts', s => jsewts.fromWylie(s))
+const [ewtsFile, unicodeFile, wasmDir] = process.argv.slice(2)
+const ewts = fs.readFileSync(ewtsFile, 'utf8')
+const unicode = fs.readFileSync(unicodeFile, 'utf8')
+const wasm = require(path.resolve(wasmDir))
+const ewtsJs = new EwtsConverter()
 
-const tibEwtsConverter = new tibEwtsConverterMod.EwtsConverter()
-run('tibetan-ewts-converter', s => tibEwtsConverter.to_unicode(s))
+measure('ewts-rs (wasm)', 'etu', ewts, s => wasm.ewtsToUnicode(s))
+measure('ewts-rs (wasm)', 'ute', unicode, s => wasm.unicodeToEwts(s))
+measure('jsewts', 'etu', ewts, s => jsewts.fromWylie(s))
+measure('jsewts', 'ute', unicode, s => jsewts.toWylie(s))
+measure('ewts-js', 'etu', ewts, s => ewtsJs.to_unicode(s))
+measure('ewts-js', 'ute', unicode, s => ewtsJs.to_ewts(s))
 
-const ewtsWasmConverter = new ewtsWasm.EwtsConverter()
-run('ewts-rs (wasm)', s => ewtsWasmConverter.ewtsToUnicode(s))
-
-
-function run(name, convertFn) {
-  let totalCharsCount = 0
-
-  const start = performance.now()
-  for(let i = 0; i < ITERATION_COUNT; i++) {
-    totalCharsCount += convertFn(ewtsText).length
+// Prints "name, direction, median MB/s, best MB/s", tab-separated.
+function measure(name, direction, src, convert) {
+  const warmup = performance.now()
+  for (let i = 0; i < WARMUP || performance.now() - warmup < WARMUP_SECONDS * 1000; i++) {
+    convert(src)
   }
-  const elapsedMs = performance.now() - start
-  const elapsedS = elapsedMs / 1000
-  const speed = (fSize * ITERATION_COUNT / 1024) / elapsedS;
-  console.log(`${name}: speed - ${speed.toFixed(3)} Kb/s; launches - ${ITERATION_COUNT}; time - ${Math.round(elapsedMs)} ms`)
+  const times = []
+  for (let i = 0; i < RUNS; i++) {
+    const start = performance.now()
+    convert(src)
+    times.push((performance.now() - start) / 1000)
+  }
+  times.sort((a, b) => a - b)
+  const mb = Buffer.byteLength(src) / 1e6
+  console.log([name, direction, (mb / times[RUNS >> 1]).toFixed(2), (mb / times[0]).toFixed(2)].join('\t'))
 }
-

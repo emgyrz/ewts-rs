@@ -42,7 +42,7 @@
       // will "boot" the module and make it ready to use. Currently browsers
       // don't support natively imported WebAssembly as an ES module, but
       // eventually the manual initialization won't be required!
-      import init, { EwtsConverter } from './node_modules/ewts/web/index.js';
+      import init, { ewtsToUnicode } from './node_modules/ewts/web/index.js';
 
       async function run() {
         // First up we need to actually load the Wasm file, so we use the
@@ -74,8 +74,7 @@
         await init();
 
         // And afterwards we can use all the functionality defined in wasm.
-        const converter = new EwtsConverter();
-        const result = converter.ewtsToUnicode(window.ewts_sample_text.textContent)
+        const result = ewtsToUnicode(window.ewts_sample_text.textContent).unicode
         window.ewts_result.textContent = result
       }
 

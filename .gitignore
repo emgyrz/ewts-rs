@@ -1,6 +1,6 @@
 /target
 /.ignore
+/tmp
 .DS_Store
 node_modules
 package-lock.json
-packed_bins

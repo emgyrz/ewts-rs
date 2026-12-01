@@ -1,8 +1,8 @@
 ///
 /// EWTS Rules Tests
-/// https://www.thlib.org/reference/transliteration/#!essay=/thl/ewts/rules/
+/// <https://www.thlib.org/reference/transliteration/#!essay=/thl/ewts/rules/>
 ///
-static RULES_TST_DATA: &[(&str, &str)] = &[
+pub(crate) static RULES_TST_DATA: &[(&str, &str)] = &[
     //
     // Rule 1:
     // Transliterate Tibetan characters in a syllable from left to right
@@ -100,9 +100,7 @@ static RULES_TST_DATA: &[(&str, &str)] = &[
 
 #[test]
 fn etu_rules_test() {
-    let converter = crate::EwtsConverter::create();
-
-    RULES_TST_DATA.iter().for_each(|td| {
-        assert_eq!(converter.ewts_to_unicode(td.0), td.1);
-    });
+    for td in RULES_TST_DATA {
+        assert_eq!(crate::ewts_to_unicode(td.0).unicode, td.1);
+    }
 }

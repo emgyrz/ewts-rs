@@ -1,30 +1,37 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 
+# Speed of pyewts: python_tools_bench.py <EWTS file> <Unicode file> <pyewts source dir>
+
+import sys
 import time
 from pathlib import Path
 
-from deps.pyewts import pyewts
+sys.path.insert(0, sys.argv[3])
+from pyewts import pyewts  # noqa: E402
+
+# The same in all the benchmarks: untimed warm-up runs for at least 3 s (the JIT compilers need it), then timed runs.
+WARMUP = 5
+WARMUP_SECONDS = 3.0
+RUNS = 30
 
 
-fpath = Path('./sample_ewts_text.txt')
-ewts_text = fpath.read_text()
-fsize=fpath.stat().st_size
+def measure(direction, src, convert):
+    """Prints "name, direction, median MB/s, best MB/s", tab-separated."""
+    warmup = time.perf_counter()
+    runs = 0
+    while runs < WARMUP or time.perf_counter() - warmup < WARMUP_SECONDS:
+        convert(src)
+        runs += 1
+    times = []
+    for _ in range(RUNS):
+        start = time.perf_counter()
+        convert(src)
+        times.append(time.perf_counter() - start)
+    times.sort()
+    mb = len(src.encode()) / 1e6
+    print(f'pyewts\t{direction}\t{mb / times[RUNS // 2]:.2f}\t{mb / times[0]:.2f}')
 
-ITERATION_COUNT = 33
 
 converter = pyewts()
-
-start = time.time()
-
-total_chars_count = 0
-
-for x in range(0, ITERATION_COUNT):
-    total_chars_count += len(converter.toUnicode(ewts_text))
-
-elapsed = time.time() - start
-
-speed = (fsize * float(ITERATION_COUNT) / 1024.0) / float(elapsed)
-
-print(f'pyewts: speed - {str(round(speed, 3))} Kb/s ; launches - {ITERATION_COUNT}; time: {round(elapsed * 1000)} ms')
-
-
+measure('etu', Path(sys.argv[1]).read_text(encoding='utf8'), converter.toUnicode)
+measure('ute', Path(sys.argv[2]).read_text(encoding='utf8'), converter.toWylie)

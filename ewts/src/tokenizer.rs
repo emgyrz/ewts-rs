@@ -1,29 +1,27 @@
-use crate::dict::{Con, ConSpec, Final, Sym, Vowel};
-use std::{char, collections::HashMap, ops::Range};
-
-static SYM_SLASH: u8 = b'\\';
-static SYM_BRACKET_L: u8 = b'[';
-static SYM_BRACKET_R: u8 = b']';
-static SYM_U: u8 = b'u';
-static SYM_U_BIG: u8 = b'U';
+use crate::dict::{Con, ConSpec, Final, Sym, Syntax, Vowel, is_apostrophe};
+use crate::ewts_warning::EwtsWarnings;
+use crate::util::unicode_escape;
+use std::{char, ops::Range};
 
 #[cfg_attr(test, derive(Debug))]
-#[derive(PartialEq, Eq, Clone)]
+#[derive(PartialEq, Eq, Clone, Copy)]
 pub(crate) enum Token {
     Con(Con),
     Vowel(Vowel),
     Sym(Sym),
     Final(Final),
     ConSpec(ConSpec),
-    NonTibetanStrRange(u8),
-    NonTibetanCharIndex(u8),
-    Unknown(u8),
+    // Payloads live in `TokenizeResult::non_tibetan_str_ranges` / `non_tibetan_chars`,
+    // in the same order as these tokens; the converter consumes them sequentially.
+    NonTibetanStr,
+    NonTibetanChar,
+    OtherAscii(u8),
 }
 
 impl Token {
-    pub(crate) fn get_con(&self) -> Option<Con> {
+    pub(crate) fn get_con(self) -> Option<Con> {
         match self {
-            Token::Con(c) => Some(*c),
+            Token::Con(c) => Some(c),
             _ => None,
         }
     }
@@ -33,37 +31,43 @@ impl Token {
 pub(crate) enum TokenType {
     Con,
     Vowel,
-    ConSpec,
+    Plus,
+    Dot,
     Other,
 }
 
 pub(crate) struct EwtsToUnicodeTokenizer<'a> {
-    map: &'a EwtsToUnicodeTokenMap,
+    src: &'a str,
     ind: usize,
-    src_len: usize,
-    src_bytes: &'a [u8],
     result: TokenizeResult,
 }
 
 impl EwtsToUnicodeTokenizer<'_> {
-    pub(crate) fn tokenize(map: &EwtsToUnicodeTokenMap, src: &str) -> TokenizeResult {
-        let src_bytes = src.as_bytes();
-        let src_len = src_bytes.len();
-
-        let tokenizer = EwtsToUnicodeTokenizer {
-            map,
-            ind: 0,
-            src_len,
-            src_bytes,
-            result: TokenizeResult::new(src_len),
-        };
-
-        tokenizer.run()
+    pub(crate) fn tokenize(src: &str) -> TokenizeResult {
+        Self::new(src).run(None)
     }
 
-    fn run(mut self) -> TokenizeResult {
+    // The byte offset of each token; tokenizes again, for warnings only.
+    pub(crate) fn token_starts(src: &str) -> Vec<usize> {
+        let mut starts = Vec::new();
+        Self::new(src).run(Some(&mut starts));
+        starts
+    }
+
+    fn new(src: &str) -> EwtsToUnicodeTokenizer<'_> {
+        EwtsToUnicodeTokenizer {
+            src,
+            ind: 0,
+            result: TokenizeResult::new(src.len()),
+        }
+    }
+
+    fn run(mut self, mut starts: Option<&mut Vec<usize>>) -> TokenizeResult {
         while self.is_in_bounds() {
             let (tkn, len) = self.find_next();
+            if let Some(starts) = starts.as_deref_mut() {
+                starts.push(self.ind);
+            }
             self.result.tokens.push(tkn);
             self.ind += len;
         }
@@ -72,91 +76,108 @@ impl EwtsToUnicodeTokenizer<'_> {
     }
 
     fn is_in_bounds(&self) -> bool {
-        self.ind < self.src_len
+        self.ind < self.src.len()
     }
 
     fn find_next(&mut self) -> (Token, usize) {
-        let curr_char = self.src_bytes[self.ind];
-        if let Some(first_ewts_char) = self.map.root.nodes.get(&curr_char) {
+        let curr_char = self.src.as_bytes()[self.ind];
+        let mut node = child(0, curr_char);
+        if node != 0 {
             let mut i = 1;
-
             let mut last_valid: Option<(Token, usize)> = None;
-            let mut process_ewts_char: Option<&EwtsChar> = Some(first_ewts_char);
 
-            while let Some(ch) = &process_ewts_char {
-                if let Some(t) = &ch.token {
-                    last_valid = Some((t.clone(), i));
+            while node != 0 {
+                if let Some(t) = TRIE[node as usize].token {
+                    last_valid = Some((t, i));
                 }
-
-                if self.ind + i == self.src_len {
+                if self.ind + i == self.src.len() {
                     break;
                 }
-
-                process_ewts_char = ch.nodes.get(&self.src_bytes[self.ind + i]);
+                node = child(node, self.src.as_bytes()[self.ind + i]);
                 i += 1;
             }
 
-            last_valid.unwrap_or((Token::Unknown(curr_char), 1))
-        } else if curr_char == SYM_SLASH {
+            last_valid.unwrap_or((Token::OtherAscii(curr_char), 1))
+        } else if curr_char == Syntax::Escape.get() {
             self.get_non_tibetan_char()
-        } else if curr_char == SYM_BRACKET_L {
+        } else if curr_char == Syntax::NonTibetanStart.get() {
             self.get_non_tibetan_str()
+        } else if !curr_char.is_ascii() {
+            self.get_non_ascii_run()
         } else {
-            (Token::Unknown(curr_char), 1)
+            (Token::OtherAscii(curr_char), 1)
         }
     }
 
+    // EWTS rule 9: "[...]" nests, and escapes work inside it (the converter unescapes the text).
     fn get_non_tibetan_str(&mut self) -> (Token, usize) {
-        let mut len = 1;
-
-        while self.ind + len < self.src_len && self.src_bytes[self.ind + len] != SYM_BRACKET_R {
-            len += 1;
+        let bytes = self.src.as_bytes();
+        let start = self.ind + 1;
+        let mut i = start;
+        let mut depth = 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b if b == Syntax::Escape.get() => {
+                    // The escaped char may be multi-byte; its other bytes are never brackets or a backslash.
+                    i += 1;
+                }
+                b if b == Syntax::NonTibetanStart.get() => depth += 1,
+                b if b == Syntax::NonTibetanEnd.get() => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
         }
+        let end = i.min(bytes.len());
+        let len = (end + 1).min(bytes.len()) - self.ind;
+        self.result.warnings.check_bracket(self.result.tokens.len(), depth);
+        self.result.non_tibetan_str_ranges.push(start..end);
+        (Token::NonTibetanStr, len)
+    }
+
+    // A typographic apostrophe is a "'"; other non-ASCII text up to the next ASCII char or apostrophe is kept as is.
+    fn get_non_ascii_run(&mut self) -> (Token, usize) {
+        let rest = &self.src[self.ind..];
+        let mut chars = rest.char_indices();
+        if let Some((_, c)) = chars.next()
+            && is_apostrophe(c)
+        {
+            return (Token::Con(Con::A), c.len_utf8());
+        }
+        let len = (chars.find(|&(_, c)| c.is_ascii() || is_apostrophe(c))).map_or(rest.len(), |(i, _)| i);
 
         self.result.non_tibetan_str_ranges.push(Range {
-            start: self.ind + 1,
+            start: self.ind,
             end: self.ind + len,
         });
 
-        (Token::NonTibetanStrRange(self.result.str_ranges_last_ind()), len + 1)
+        (Token::NonTibetanStr, len)
     }
 
     fn get_non_tibetan_char(&mut self) -> (Token, usize) {
-        if self.ind + 1 >= self.src_len {
-            return (Token::Unknown(self.src_bytes[self.ind]), 1);
+        if self.ind + 1 >= self.src.len() {
+            return (Token::OtherAscii(self.src.as_bytes()[self.ind]), 1);
         }
 
-        let char_after_slash = self.src_bytes[self.ind + 1];
+        let rest = &self.src.as_bytes()[self.ind + 1..];
 
-        let is_u = char_after_slash == SYM_U;
-        let is_u_big = char_after_slash == SYM_U_BIG;
-
-        if is_u || is_u_big {
-            let len = if is_u { 4 } else { 8 };
-
-            self.get_next_n_bytes(self.ind + 2, len)
-                .map(|unicode_char_bytes| String::from_utf8_lossy(unicode_char_bytes))
-                .and_then(|s| u32::from_str_radix(s.as_ref(), 16).ok())
-                .and_then(char::from_u32)
-                .map_or_else(
-                    || (Token::Unknown(self.src_bytes[self.ind]), 1),
-                    |ch| {
-                        self.result.non_tibetan_chars.push(ch);
-                        (Token::NonTibetanCharIndex(self.result.chars_last_ind()), 2 + len)
-                    },
-                )
+        if let Some((ch, len)) = unicode_escape(rest) {
+            self.result.non_tibetan_chars.push(ch);
+            (Token::NonTibetanChar, 1 + len)
+        } else if Syntax::is_unicode_escape_start(rest[0] as char) {
+            (Token::OtherAscii(self.src.as_bytes()[self.ind]), 1)
         } else {
-            self.result.non_tibetan_chars.push(char_after_slash as char);
-            (Token::NonTibetanCharIndex(self.result.chars_last_ind()), 2)
+            let ch = self.src[self.ind + 1..]
+                .chars()
+                .next()
+                .unwrap_or(char::REPLACEMENT_CHARACTER);
+            self.result.non_tibetan_chars.push(ch);
+            (Token::NonTibetanChar, 1 + ch.len_utf8())
         }
-    }
-
-    fn get_next_n_bytes(&self, from: usize, n: usize) -> Option<&[u8]> {
-        if from >= self.src_len || from + n > self.src_len {
-            return None;
-        }
-
-        Some(&self.src_bytes[from..(from + n)])
     }
 }
 
@@ -164,6 +185,7 @@ pub(crate) struct TokenizeResult {
     pub(crate) tokens: Vec<Token>,
     pub(crate) non_tibetan_str_ranges: Vec<Range<usize>>,
     pub(crate) non_tibetan_chars: Vec<char>,
+    pub(crate) warnings: EwtsWarnings,
 }
 
 impl TokenizeResult {
@@ -172,77 +194,98 @@ impl TokenizeResult {
             tokens: Vec::with_capacity(tokens_capacity),
             non_tibetan_str_ranges: Vec::with_capacity(3),
             non_tibetan_chars: Vec::with_capacity(3),
+            warnings: EwtsWarnings::default(),
         }
     }
-
-    fn str_ranges_last_ind(&self) -> u8 {
-        self.non_tibetan_str_ranges.len() as u8 - 1
-    }
-
-    fn chars_last_ind(&self) -> u8 {
-        self.non_tibetan_chars.len() as u8 - 1
-    }
 }
 
-pub(crate) struct EwtsToUnicodeTokenMap {
-    root: EwtsChar,
-}
+// Trie of EWTS tokens, built at compile time from the dictionary. Node 0 is the root; 0 in `next` means no child.
+static TRIE: [TrieNode; TRIE_LEN] = build_trie::<TRIE_LEN>().0;
 
-impl EwtsToUnicodeTokenMap {
-    pub(crate) fn create() -> Self {
-        let mut map = EwtsToUnicodeTokenMap::new();
-        map.fill_with(Con::list().iter().map(|c| (Token::Con(*c), c.get().0)).collect());
-        map.fill_with(Vowel::list().iter().map(|v| (Token::Vowel(*v), v.get().0)).collect());
-        map.fill_with(Sym::list().iter().map(|s| (Token::Sym(*s), s.get().0)).collect());
-        map.fill_with(Final::list().iter().map(|f| (Token::Final(*f), f.get().0)).collect());
-        map.fill_with(
-            ConSpec::list()
-                .iter()
-                .map(|s| (Token::ConSpec(*s), s.get().0))
-                .collect(),
-        );
-        map
-    }
+// The first build only counts the nodes.
+const TRIE_LEN: usize = build_trie::<512>().1;
+const _: () = assert!(TRIE_LEN <= u16::MAX as usize, "trie node indexes are u16");
 
-    fn new() -> Self {
-        EwtsToUnicodeTokenMap {
-            root: EwtsChar {
-                token: None,
-                nodes: HashMap::with_capacity(81),
-            },
-        }
-    }
-
-    fn fill_with(&mut self, syllables: Vec<(Token, &'static str)>) {
-        syllables.into_iter().for_each(|cons_tuple| {
-            let ch_bytes = cons_tuple.1.as_bytes();
-            let max_ind = ch_bytes.len() - 1;
-
-            let mut parent_nodes = &mut self.root.nodes;
-
-            for (i, c) in ch_bytes.iter().enumerate() {
-                let entry = parent_nodes.entry(*c).or_insert_with(EwtsChar::new);
-                if i == max_ind {
-                    entry.token = Some(cons_tuple.0.clone());
-                }
-                parent_nodes = &mut entry.nodes;
-            }
-        });
-    }
-}
-
-struct EwtsChar {
+#[derive(Clone, Copy)]
+struct TrieNode {
     token: Option<Token>,
-    nodes: HashMap<u8, EwtsChar>,
+    next: [u16; 128],
 }
 
-impl EwtsChar {
-    fn new() -> Self {
-        EwtsChar {
-            token: None,
-            nodes: HashMap::with_capacity(2),
-        }
+impl TrieNode {
+    const EMPTY: TrieNode = TrieNode {
+        token: None,
+        next: [0; 128],
+    };
+}
+
+#[inline]
+fn child(node: u16, byte: u8) -> u16 {
+    if byte < 128 {
+        TRIE[node as usize].next[byte as usize]
+    } else {
+        0
     }
+}
+
+// Later entries win for the same string.
+const fn build_trie<const N: usize>() -> ([TrieNode; N], usize) {
+    let mut nodes = [TrieNode::EMPTY; N];
+    let mut len = 1;
+
+    let cons = Con::list();
+    let mut i = 0;
+    while i < cons.len() {
+        insert(&mut nodes, &mut len, cons[i].get().0, Token::Con(cons[i]));
+        i += 1;
+    }
+    let vowels = Vowel::list();
+    let mut i = 0;
+    while i < vowels.len() {
+        insert(&mut nodes, &mut len, vowels[i].get().0, Token::Vowel(vowels[i]));
+        i += 1;
+    }
+    let syms = Sym::list();
+    let mut i = 0;
+    while i < syms.len() {
+        insert(&mut nodes, &mut len, syms[i].get().0, Token::Sym(syms[i]));
+        i += 1;
+    }
+    let finals = Final::list();
+    let mut i = 0;
+    while i < finals.len() {
+        insert(&mut nodes, &mut len, finals[i].get().0, Token::Final(finals[i]));
+        i += 1;
+    }
+    let con_specs = ConSpec::list();
+    let mut i = 0;
+    while i < con_specs.len() {
+        insert(&mut nodes, &mut len, con_specs[i].get().0, Token::ConSpec(con_specs[i]));
+        i += 1;
+    }
+
+    (nodes, len)
+}
+
+// `len < N`, and `N` is at most `TRIE_LEN` or 512, both checked to fit u16.
+#[allow(clippy::cast_possible_truncation)]
+const fn insert<const N: usize>(nodes: &mut [TrieNode; N], len: &mut usize, ewts: &str, token: Token) {
+    let bytes = ewts.as_bytes();
+    let mut node = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i] as usize;
+        let mut next = nodes[node].next[b];
+        if next == 0 {
+            assert!(*len < N);
+            next = *len as u16;
+            *len += 1;
+            nodes[node].next[b] = next;
+        }
+        node = next as usize;
+        i += 1;
+    }
+    nodes[node].token = Some(token);
 }
 
 /////
@@ -283,7 +326,7 @@ mod tests {
                 Token::Con(Con::S),
                 Token::Con(Con::MinusTh),
                 Token::Con(Con::H),
-                Token::Unknown(45),
+                Token::OtherAscii(45),
                 Token::Con(Con::TBig),
             ],
         ),
@@ -300,12 +343,10 @@ mod tests {
 
     #[test]
     fn etu_tokenizer_test() {
-        let map = EwtsToUnicodeTokenMap::create();
-
-        TST_DATA.iter().for_each(|td| {
-            let result = EwtsToUnicodeTokenizer::tokenize(&map, td.0);
+        for td in TST_DATA {
+            let result = EwtsToUnicodeTokenizer::tokenize(td.0);
             assert_eq!(result.tokens, td.1);
-        });
+        }
     }
 
     #[test]
@@ -316,21 +357,28 @@ mod tests {
                 &[
                     Token::Con(Con::K),
                     Token::Sym(Sym::Space),
-                    Token::NonTibetanStrRange(0),
+                    Token::NonTibetanStr,
                     Token::Con(Con::H),
                     Token::Sym(Sym::Space),
                 ] as &[Token],
             ),
-            ("k[not_finished", &[Token::Con(Con::K), Token::NonTibetanStrRange(0)]),
-            ("\\u0f40", &[Token::NonTibetanCharIndex(0)]),
-            ("\\u0f4", &[Token::Unknown(92), Token::Vowel(Vowel::U), Token::Sym(Sym::Zero), Token::Con(Con::F), Token::Sym(Sym::Four)]),
+            ("k[not_finished", &[Token::Con(Con::K), Token::NonTibetanStr]),
+            ("\\u0f40", &[Token::NonTibetanChar]),
+            (
+                "\\u0f4",
+                &[
+                    Token::OtherAscii(92),
+                    Token::Vowel(Vowel::U),
+                    Token::Sym(Sym::Zero),
+                    Token::Con(Con::F),
+                    Token::Sym(Sym::Four),
+                ],
+            ),
         ];
 
-        let map = EwtsToUnicodeTokenMap::create();
-
-        data.iter().for_each(|td| {
-            let result = EwtsToUnicodeTokenizer::tokenize(&map, td.0);
+        for td in &data {
+            let result = EwtsToUnicodeTokenizer::tokenize(td.0);
             assert_eq!(result.tokens, td.1);
-        });
+        }
     }
 }

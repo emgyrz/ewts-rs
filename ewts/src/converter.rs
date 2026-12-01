@@ -1,38 +1,57 @@
-use crate::dict::{Con, SUBSCRIPTS, SUPERSCRIPTS};
-use crate::tokenizer::{Token, TokenType, TokenizeResult};
-use std::collections::HashMap;
+use crate::dict::{Con, ConSpec, Final, Syntax};
+use crate::ewts_warning::{EwtsWarning, EwtsWarnings};
+use crate::tokenizer::{EwtsToUnicodeTokenizer, Token, TokenType, TokenizeResult};
+use crate::util::{is_standard_bottom, is_standard_pair, is_standard_triple, unicode_escape};
+
+/// The result of [`ewts_to_unicode`](crate::ewts_to_unicode).
+#[must_use]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EwtsToUnicode {
+    /// The converted text.
+    pub unicode: String,
+    /// Problems in the source, sorted by position.
+    pub warnings: Vec<EwtsWarning>,
+}
 
 pub(crate) struct EwtsToUnicodeConverter<'a> {
     src: &'a str,
-    maps: &'a EwtsToUnicodeConverterMaps,
     ind: usize,
     tokenize_result: &'a TokenizeResult,
     tokens_len: usize,
     prev_type: TokenType,
+    // Valid while `prev_type` is `Con`: the previous letter and the one before it, if that is a letter too.
+    prev_con: Option<Con>,
+    prev2_con: Option<Con>,
     prev_con_combined: bool,
-    last_con_spec_is_plus: bool,
+    warnings: EwtsWarnings,
 }
 
-impl<'a> EwtsToUnicodeConverter<'a> {
-    pub(crate) fn convert(maps: &EwtsToUnicodeConverterMaps, tokenize_result: &'a TokenizeResult, src: &str) -> String {
+impl EwtsToUnicodeConverter<'_> {
+    pub(crate) fn convert(src: &str) -> EwtsToUnicode {
+        let mut tokenize_result = EwtsToUnicodeTokenizer::tokenize(src);
+        let warnings = std::mem::take(&mut tokenize_result.warnings);
         let converter = EwtsToUnicodeConverter {
             src,
-            maps,
             ind: 0,
-            tokenize_result,
+            tokenize_result: &tokenize_result,
             tokens_len: tokenize_result.tokens.len(),
             prev_type: TokenType::Other,
+            prev_con: None,
+            prev2_con: None,
             prev_con_combined: false,
-            last_con_spec_is_plus: false,
+            warnings,
         };
 
         converter.run()
     }
 
-    fn run(mut self) -> String {
+    fn run(mut self) -> EwtsToUnicode {
         let mut result = String::with_capacity(self.tokens_len * 3);
 
         let a_chen_tib_str = Con::AChen.get().1;
+        let tsa_phru_tib_str = Final::TsaPhru.get().1;
+        let mut str_ranges = self.tokenize_result.non_tibetan_str_ranges.iter();
+        let mut chars = self.tokenize_result.non_tibetan_chars.iter();
 
         self.tokenize_result.tokens.iter().for_each(|tkn| {
             match tkn {
@@ -40,111 +59,122 @@ impl<'a> EwtsToUnicodeConverter<'a> {
                     let tuple = c.get();
 
                     let mut curr_prev_con_combined = false;
+                    let prev_con = if self.prev_type == TokenType::Con {
+                        self.prev_con
+                    } else {
+                        None
+                    };
 
-                    if self.prev_type == TokenType::Con {
+                    if let Some(prev) = prev_con {
                         if c.is_a_chen() {
                             self.prev_type = TokenType::Vowel;
                             self.prev_con_combined = false;
                             break 'con;
                         }
 
-                        if self.is_lower_form(*c) {
+                        if self.is_lower_form(prev, *c) {
                             result.push_str(tuple.2);
                             curr_prev_con_combined = true;
                         } else {
                             result.push_str(tuple.1);
                         }
-                    } else if self.prev_type == TokenType::ConSpec && self.last_con_spec_is_plus {
+                    } else if self.prev_type == TokenType::Plus {
                         result.push_str(tuple.2);
                         curr_prev_con_combined = true;
                     } else {
                         result.push_str(tuple.1);
                     }
 
+                    self.prev2_con = prev_con;
+                    self.prev_con = Some(*c);
                     self.prev_con_combined = curr_prev_con_combined;
                     self.prev_type = TokenType::Con;
                 }
                 Token::Vowel(v) => {
-                    if self.prev_type == TokenType::Con
-                        || (self.prev_type == TokenType::ConSpec && self.last_con_spec_is_plus)
-                    {
-                    } else {
+                    let attaches_to_prev = matches!(self.prev_type, TokenType::Con | TokenType::Plus);
+                    let vowel = v.get().1;
+
+                    if !attaches_to_prev {
                         result.push_str(a_chen_tib_str);
+                        result.push_str(vowel);
+                    } else if result.ends_with(tsa_phru_tib_str) {
+                        result.insert_str(result.len() - tsa_phru_tib_str.len(), vowel);
+                    } else {
+                        result.push_str(vowel);
                     }
-                    result.push_str(v.get().1);
                     self.prev_type = TokenType::Vowel;
                 }
                 Token::Sym(t) => {
                     result.push_str(t.get().1);
                     self.prev_type = TokenType::Other;
                 }
-                Token::ConSpec(s) => {
-                    self.last_con_spec_is_plus = s.is_plus();
-                    self.prev_type = TokenType::ConSpec;
-                }
+                Token::ConSpec(s) => self.push_con_spec(*s, &mut result),
                 Token::Final(f) => {
+                    let prev = self.ind.checked_sub(1).map(|i| &self.tokenize_result.tokens[i]);
+                    self.warnings.check_final(self.ind, *f, prev);
                     result.push_str(f.get().1);
                     self.prev_type = TokenType::Other;
                 }
-                Token::Unknown(u) => {
+                Token::OtherAscii(u) => {
+                    self.warnings.check_other_ascii(self.ind, *u);
                     result.push(*u as char);
                     self.prev_type = TokenType::Other;
                 }
-                Token::NonTibetanStrRange(ind) => {
-                    if let Some(range) = self.tokenize_result.non_tibetan_str_ranges.get(*ind as usize) {
-                        result.push_str(&self.src[range.clone()]);
+                Token::NonTibetanStr => {
+                    if let Some(range) = str_ranges.next() {
+                        // Offsets in the text of "[...]" are one byte after the "[".
+                        let token = self.ind;
+                        push_unescaped(&mut result, &self.src[range.clone()], |at| {
+                            self.warnings.bad_escape_in_bracket(token, 1 + at);
+                        });
                     }
                     self.prev_type = TokenType::Other;
                 }
-                Token::NonTibetanCharIndex(ind) => {
-                    if let Some(ch) = self.tokenize_result.non_tibetan_chars.get(*ind as usize) {
+                Token::NonTibetanChar => {
+                    if let Some(ch) = chars.next() {
                         result.push(*ch);
                     }
                     self.prev_type = TokenType::Other;
                 }
-            };
+            }
             self.ind += 1;
         });
 
         //println!("tokens_len {} -- results_len {} ", self.tokens_len, result.len());
-        result
+        EwtsToUnicode {
+            unicode: result,
+            warnings: self.warnings.into_warnings(self.src),
+        }
     }
 
-    // TODO: rewrite this
-    fn is_lower_form(&self, cur_con: Con) -> bool {
-        if let Some(curr_con_as_sub) = self.maps.sup_sub.get(&cur_con) {
-            // unwrap bc it runs only if self.prev_type == TokenType::Con
-            let prev_con = self.tokenize_result.tokens[self.ind - 1].get_con().unwrap();
-
-            if let Some(prev_con_as_sup) = curr_con_as_sub.prevs.get(&prev_con) {
-                if prev_con_as_sup.is_finite && !self.prev_con_combined {
-                    if let Some(next_con) = self.get_con_at(self.ind + 1) {
-                        if next_con.is_a_chen() {
-                            return true;
-                        }
-
-                        self.maps
-                            .sup_sub
-                            .get(&next_con)
-                            .map(|bottom| bottom.can_be_under_two(&cur_con, &prev_con))
-                            // TODO: add tests for both true or false
-                            .unwrap_or(true)
-                    } else {
-                        true
-                    }
-                } else {
-                    self.ind
-                        .checked_sub(2)
-                        .and_then(|ind| self.get_con_at(ind))
-                        .map(|prev2_con| prev_con_as_sup.can_be_under(&prev2_con))
-                        // TODO: tests
-                        .unwrap_or(prev_con_as_sup.is_finite)
-                }
-            } else {
-                false
-            }
+    // A "+" joins only a letter or vowel to a letter or vowel; otherwise it is kept as is.
+    // A "." keeps the letters around it from stacking or starts a syllable with a-chen before a vowel.
+    fn push_con_spec(&mut self, s: ConSpec, result: &mut String) {
+        let next = self.tokenize_result.tokens.get(self.ind + 1);
+        if s.is_plus()
+            && matches!(self.prev_type, TokenType::Con | TokenType::Vowel)
+            && matches!(next, Some(Token::Con(_) | Token::Vowel(_)))
+        {
+            self.prev_type = TokenType::Plus;
+        } else if s.is_plus() {
+            result.push_str(s.get().0);
+            self.prev_type = TokenType::Other;
         } else {
-            false
+            self.warnings.check_dot(self.ind, &self.prev_type, next);
+            self.prev_type = TokenType::Dot;
+        }
+    }
+
+    // Whether `cur` goes under `prev`: "rk", "rky", "k+sm"; in "brl" the "b" is a prefix and "rl" a stack.
+    fn is_lower_form(&self, prev: Con, cur: Con) -> bool {
+        if !self.prev_con_combined && is_standard_pair(prev, cur) {
+            // A next letter that can be a bottom but makes no triple with `prev` + `cur` makes `prev` a prefix.
+            self.get_con_at(self.ind + 1)
+                .is_none_or(|next| next.is_a_chen() || !is_standard_bottom(next) || is_standard_triple(prev, cur, next))
+        } else {
+            self.prev2_con.map_or(is_standard_pair(prev, cur), |prev2| {
+                is_standard_triple(prev2, prev, cur)
+            })
         }
     }
 
@@ -153,73 +183,28 @@ impl<'a> EwtsToUnicodeConverter<'a> {
     }
 }
 
-pub(crate) struct EwtsToUnicodeConverterMaps {
-    sup_sub: HashMap<Con, SubSupCon>,
-}
-
-impl EwtsToUnicodeConverterMaps {
-    pub(crate) fn create() -> Self {
-        let mut sup_sub_map = HashMap::with_capacity(21);
-
-        SUBSCRIPTS.iter().for_each(|s| {
-            let sub = sup_sub_map.entry(s.0).or_insert(SubSupCon::new());
-
-            s.1.iter().for_each(|middle_con| {
-                sub.prevs.entry(*middle_con).or_insert(SubSupCon::new_finite());
-            });
-
-            s.2.iter().for_each(|(top_con, middle_con)| {
-                let middle = sub.prevs.entry(*middle_con).or_insert(SubSupCon::new());
-                middle.prevs.entry(*top_con).or_insert(SubSupCon::new_finite());
-            });
-        });
-
-        SUPERSCRIPTS.iter().for_each(|s| {
-            let sup = s.0;
-
-            s.1.iter().for_each(|middle_con| {
-                let lower = sup_sub_map.entry(*middle_con).or_insert(SubSupCon::new());
-                lower.prevs.entry(sup).or_insert(SubSupCon::new_finite());
-            });
-
-            s.2.iter().for_each(|(middle_con, lower_con)| {
-                let lower = sup_sub_map.entry(*lower_con).or_insert(SubSupCon::new());
-                let middle = lower.prevs.entry(*middle_con).or_insert(SubSupCon::new());
-                middle.prevs.entry(sup).or_insert(SubSupCon::new_finite());
-            });
-        });
-
-        EwtsToUnicodeConverterMaps { sup_sub: sup_sub_map }
-    }
-}
-
-struct SubSupCon {
-    is_finite: bool,
-    prevs: HashMap<Con, SubSupCon>,
-}
-
-impl SubSupCon {
-    fn new() -> Self {
-        SubSupCon {
-            is_finite: false,
-            prevs: HashMap::new(),
+// Text of "[...]": "\]" is a "]", "\u0f40" is "ཀ"; a bad "\u" escape or a backslash at the end is kept as is
+// and its offset passed to `on_bad_escape`.
+fn push_unescaped(out: &mut String, text: &str, mut on_bad_escape: impl FnMut(usize)) {
+    let escape = Syntax::Escape.get() as char;
+    let mut k = 0;
+    while let Some(pos) = text[k..].find(escape) {
+        out.push_str(&text[k..k + pos]);
+        let at = k + pos;
+        let rest = &text[at + 1..];
+        k = at + 1;
+        if let Some((ch, n)) = unicode_escape(rest.as_bytes()) {
+            out.push(ch);
+            k += n;
+        } else if let Some(ch) = rest.chars().next()
+            && !Syntax::is_unicode_escape_start(ch)
+        {
+            out.push(ch);
+            k += ch.len_utf8();
+        } else {
+            on_bad_escape(at);
+            out.push(escape);
         }
     }
-
-    fn new_finite() -> Self {
-        let mut s = Self::new();
-        s.is_finite = true;
-        s
-    }
-
-    fn can_be_under(&self, con: &Con) -> bool {
-        self.prevs.get(con).map_or(false, |con_as_sub| con_as_sub.is_finite)
-    }
-
-    fn can_be_under_two(&self, con_middle: &Con, con_top: &Con) -> bool {
-        self.prevs
-            .get(con_middle)
-            .map(|middle| middle.can_be_under(con_top))
-            .unwrap_or(false)
-    }
+    out.push_str(&text[k..]);
 }

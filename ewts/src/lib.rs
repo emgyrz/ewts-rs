@@ -1,158 +1,124 @@
+//! Converter between EWTS (Extended Wylie Transliteration Scheme) and Tibetan Unicode, in both directions.
 //!
-//! Converter from EWTS (Extended Wylie Transliteration Scheme) to Tibetan Unicode symbols
+//! EWTS writes Tibetan in Latin letters: `bkra shis bde legs/` is `བཀྲ་ཤིས་བདེ་ལེགས།`. The converter follows the
+//! [EWTS rules](https://www.thlib.org/reference/transliteration/#!essay=/thl/ewts/rules/) of The Tibetan and
+//! Himalayan Library.
+//!
+//! - [`ewts_to_unicode`] converts EWTS to Unicode and returns [`EwtsToUnicode`].
+//! - [`unicode_to_ewts`] converts Unicode to EWTS and returns [`UnicodeToEwts`].
+//!
+//! Neither fails nor panics: what they cannot convert is copied as is, escaped or put in brackets, and reported in
+//! `warnings` ([`EwtsWarning`], [`UnicodeWarning`]), sorted by position. The converter does not fix the input: if it
+//! is written incorrectly, the result has incorrect characters.
 //!
 //! # Examples
 //! ```
-//! use ewts::{EwtsConverter};
+//! let unicode = ewts::ewts_to_unicode("oM aHhU~M` badz+ra gu ru pad+ma sid+d+hi hU~M`:").unicode;
+//! assert_eq!(unicode, "ཨོཾ་ཨཿཧཱུྂ་བཛྲ་གུ་རུ་པདྨ་སིདྡྷི་ཧཱུྂ༔");
 //!
-//! let converter = EwtsConverter::create();
-//! let ewts_str = "oM aHhU~M` badz+ra gu ru pad+ma sid+d+hi hU~M`:";
+//! // And back.
+//! assert_eq!(ewts::unicode_to_ewts("བཀྲ་ཤིས་བདེ་ལེགས།").ewts, "bkra shis bde legs/");
 //!
-//! let tib_unicode_str = converter.ewts_to_unicode(ewts_str);
-//!
-//! assert_eq!(tib_unicode_str, "ཨོཾ་ཨཿཧཱུྂ་བཛྲ་གུ་རུ་པདྨ་སིདྡྷི་ཧཱུྂ༔");
+//! // "q" is not EWTS.
+//! for warning in ewts::ewts_to_unicode("kqa").warnings {
+//!     assert_eq!(warning.to_string(), "not EWTS at byte 1: 'q'");
+//! }
 //! ```
 //!
+//! # Round trip
+//! [`unicode_to_ewts`] gives EWTS that [`ewts_to_unicode`] converts back to the source text, unless there is a
+//! [lossy](UnicodeWarningKind::is_lossy) warning: with [`SignOrder`](UnicodeWarningKind::SignOrder) the signs of a
+//! stack come back in canonical order (`ཀིྱ` gives `kyi`, which gives `ཀྱི`), with
+//! [`NotEquivalent`](UnicodeWarningKind::NotEquivalent) a char comes back as chars that are not canonically
+//! equivalent to it (`ༀ` gives `oM`, which gives `ཨོཾ`).
+//!
+//! Precomposed chars come back as their canonically equivalent parts: `གྷ` (U+0F43) gives `g+ha`, which gives
+//! `ག` + `ྷ`. Non-Tibetan text is kept: ASCII other than line breaks and tabs is put in `[...]`, other text
+//! stays as is.
+//!
+//! The other way round is not guaranteed: EWTS has several spellings for the same text, and [`unicode_to_ewts`]
+//! gives the usual one (`k+ya` gives `ཀྱ`, which gives `kya`).
+//!
+//! # Typographic apostrophes
+//! `ʼ` `ʹ` `‘` `’` `ʾ`, which word processors often put instead of `'`, are read as `'`: `ba’i` gives `བའི`.
+//! Inside `[...]` they are kept as is. [`unicode_to_ewts`] puts them in brackets (`ka[’]`), so its result
+//! converts back exactly.
+
+#![warn(missing_docs)]
 
 #[cfg(test)]
 mod rules_test;
 
 mod converter;
 mod dict;
+mod ewts_warning;
+mod from_unicode;
 mod tokenizer;
+mod util;
 
-use converter::{EwtsToUnicodeConverter, EwtsToUnicodeConverterMaps};
-use tokenizer::{EwtsToUnicodeTokenMap, EwtsToUnicodeTokenizer};
+pub use converter::EwtsToUnicode;
+use converter::EwtsToUnicodeConverter;
+pub use ewts_warning::{EwtsWarning, EwtsWarningKind};
+pub use from_unicode::{UnicodeToEwts, UnicodeWarning, UnicodeWarningKind};
 
-/// Main and only one exported value. Stores inner symbol's maps and functions
-pub struct EwtsConverter {
-    ewts_to_unicode_tokens_map: EwtsToUnicodeTokenMap,
-    ewts_to_unicode_converter_maps: EwtsToUnicodeConverterMaps,
+/// Converts EWTS to Tibetan Unicode, with warnings about input that is not valid EWTS.
+///
+/// Besides the EWTS letters, signs and punctuation:
+/// - `[...]` is non-Tibetan text, copied without the brackets. Brackets nest, and `\[`, `\]`, `\\` and `\uXXXX`
+///   work inside them.
+/// - `\uXXXX` / `\UXXXXXXXX` is the char with that hex code; a backslash before any other char gives that char.
+/// - A `+` that is not between letters or vowels is kept as is.
+/// - Non-ASCII text is copied as is, except [typographic apostrophes](crate#typographic-apostrophes).
+///
+/// ```
+/// use ewts::EwtsWarningKind;
+///
+/// let result = ewts::ewts_to_unicode("bkra shis bde legs/");
+///
+/// assert_eq!(result.unicode, "བཀྲ་ཤིས་བདེ་ལེགས།");
+/// assert!(result.warnings.is_empty());
+///
+/// assert_eq!(ewts::ewts_to_unicode("Hello [world]").unicode, "ཿཨེལལོ་world");
+/// assert_eq!(ewts::ewts_to_unicode("[a [b] \\] c]d").unicode, "a [b] ] cད");
+/// assert_eq!(ewts::ewts_to_unicode("\\u0f40 ka +ta").unicode, "ཀ་ཀ་+ཏ");
+///
+/// // "q" is not EWTS: it is copied as is.
+/// let result = ewts::ewts_to_unicode("kqa");
+///
+/// assert_eq!(result.unicode, "ཀqཨ");
+/// assert_eq!(result.warnings[0].kind, EwtsWarningKind::NotEwts);
+/// assert_eq!(result.warnings[0].pos, 1);
+/// assert_eq!(result.warnings[0].ch, 'q');
+/// ```
+pub fn ewts_to_unicode(src: &str) -> EwtsToUnicode {
+    EwtsToUnicodeConverter::convert(src)
 }
 
-impl EwtsConverter {
-    /// Creates one
-    pub fn create() -> Self {
-        EwtsConverter {
-            ewts_to_unicode_tokens_map: EwtsToUnicodeTokenMap::create(),
-            ewts_to_unicode_converter_maps: EwtsToUnicodeConverterMaps::create(),
-        }
-    }
-
-    /// Converts ewts symbols to Tibetan unicode.
-    /// e.g. "ka " -> "ཀ་"; "sgrol " -> "སྒྲོལ་"
-    pub fn ewts_to_unicode(&self, src: &str) -> String {
-        let tokens = EwtsToUnicodeTokenizer::tokenize(&self.ewts_to_unicode_tokens_map, src);
-        EwtsToUnicodeConverter::convert(&self.ewts_to_unicode_converter_maps, &tokens, src)
-    }
+/// Converts Tibetan Unicode to EWTS, with warnings about input that does not convert back exactly or looks
+/// broken. Without [lossy](UnicodeWarningKind::is_lossy) warnings, converting the result back with [`ewts_to_unicode`]
+/// gives the source string; precomposed chars come back decomposed. See [Round trip](crate#round-trip).
+///
+/// ```
+/// use ewts::UnicodeWarningKind;
+///
+/// let unicode = "བཀྲ་ཤིས་བདེ་ལེགས།";
+/// let result = ewts::unicode_to_ewts(unicode);
+///
+/// assert_eq!(result.ewts, "bkra shis bde legs/");
+/// assert!(result.warnings.is_empty());
+/// assert_eq!(ewts::ewts_to_unicode(&result.ewts).unicode, unicode);
+///
+/// // A vowel sign before a subjoined letter.
+/// let result = ewts::unicode_to_ewts("ཀིྱ");
+///
+/// assert_eq!(result.ewts, "kyi");
+/// assert_eq!(result.warnings[0].kind, UnicodeWarningKind::SignOrder);
+/// assert_eq!(result.warnings[0].pos, 6);
+/// assert_eq!(result.warnings[0].ch, '\u{0fb1}');
+/// ```
+pub fn unicode_to_ewts(src: &str) -> UnicodeToEwts {
+    from_unicode::convert(src)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    static TST_DATA: &[(&str, &str)] = &[
-        // Standart Tibetan Stacks
-        (
-            r#"
-rka rga rnga rja rnya rta rda rna rba rma rtsa rdza 
-lka lga lnga lca lja lta lda lpa lba lha 
-ska sga snga snya sta sda sna spa sba sma stsa 
-kwa khwa gwa cwa nywa twa dwa tswa tshwa zhwa zwa 
-rwa shwa swa hwa 
-kya khya gya pya phya bya mya 
-kra khra gra tra thra dra pra phra bra mra shra sra hra 
-kla gla bla zla rla sla 
-rkya rgya rmya rgwa rtswa 
-skya sgya spya sbya smya 
-skra sgra snra spra sbra smra 
-grwa drwa phywa 
-"#,
-            r#"
-རྐ་རྒ་རྔ་རྗ་རྙ་རྟ་རྡ་རྣ་རྦ་རྨ་རྩ་རྫ་
-ལྐ་ལྒ་ལྔ་ལྕ་ལྗ་ལྟ་ལྡ་ལྤ་ལྦ་ལྷ་
-སྐ་སྒ་སྔ་སྙ་སྟ་སྡ་སྣ་སྤ་སྦ་སྨ་སྩ་
-ཀྭ་ཁྭ་གྭ་ཅྭ་ཉྭ་ཏྭ་དྭ་ཙྭ་ཚྭ་ཞྭ་ཟྭ་
-རྭ་ཤྭ་སྭ་ཧྭ་
-ཀྱ་ཁྱ་གྱ་པྱ་ཕྱ་བྱ་མྱ་
-ཀྲ་ཁྲ་གྲ་ཏྲ་ཐྲ་དྲ་པྲ་ཕྲ་བྲ་མྲ་ཤྲ་སྲ་ཧྲ་
-ཀླ་གླ་བླ་ཟླ་རླ་སླ་
-རྐྱ་རྒྱ་རྨྱ་རྒྭ་རྩྭ་
-སྐྱ་སྒྱ་སྤྱ་སྦྱ་སྨྱ་
-སྐྲ་སྒྲ་སྣྲ་སྤྲ་སྦྲ་སྨྲ་
-གྲྭ་དྲྭ་ཕྱྭ་
-"#,
-        ),
-        // 
-        ("", ""),
-        ("rkw rk+w ", "རཀྭ་རྐྭ་"),
-        ("rgyi", "རྒྱི"),
-        (
-            "oM aHhU~M` badz+ra gu ru pad+ma sid+d+hi hU~M`:",
-            "ཨོཾ་ཨཿཧཱུྂ་བཛྲ་གུ་རུ་པདྨ་སིདྡྷི་ཧཱུྂ༔",
-        ),
-
-        //("va fi &ung","བ༹་ཕི༹་྅ུང" ),
-        ("sha ai gaang angs ", "ཤ་ཨཻ་གཨང་ཨངས་"),
-        (
-            "@#/_/sangs rgyas chos dang tshogs kyi mchog rnams la/_/byang chub bar du bdag ni skyabs su mchi/_/bdag gyis spyin sogs bgyis pa'i bsod nams kyis/_/'gro la phan phyir sangs rgyas 'grub par shog_!",
-            "༄༅། །སངས་རྒྱས་ཆོས་དང་ཚོགས་ཀྱི་མཆོག་རྣམས་ལ། །བྱང་ཆུབ་བར་དུ་བདག་ནི་སྐྱབས་སུ་མཆི། །བདག་གྱིས་སྤྱིན་སོགས་བགྱིས་པའི་བསོད་ནམས་ཀྱིས། །འགྲོ་ལ་ཕན་ཕྱིར་སངས་རྒྱས་འགྲུབ་པར་ཤོག ༈"
-        ),
-    ];
-
-    #[test]
-    fn ewts_to_unicode_converting_test() {
-        let converter = EwtsConverter::create();
-
-        TST_DATA.iter().for_each(|td| {
-            assert_eq!(converter.ewts_to_unicode(td.0), td.1);
-        });
-    }
-
-    #[test]
-    fn etu_prefixes() {
-        let data = [
-            ("brgyad brjod ", "བརྒྱད་བརྗོད་"),
-            ("g.yon l+ha g.yon ", "གཡོན་ལྷ་གཡོན་"),
-            ("g.yeng gyeng g.yul ", "གཡེང་གྱེང་གཡུལ་"),
-            (
-                "bdag gis ang ga'i rgyal po dang lhan cig g.yul ngor g.yul sprad par bgyi'o/",
-                "བདག་གིས་ཨང་གའི་རྒྱལ་པོ་དང་ལྷན་ཅིག་གཡུལ་ངོར་གཡུལ་སྤྲད་པར་བགྱིའོ།",
-            ),
-        ];
-
-        data.iter().for_each(|td| {
-            let converter = EwtsConverter::create();
-            assert_eq!(converter.ewts_to_unicode(td.0), td.1);
-        });
-    }
-
-    #[test]
-    fn etu_non_tibetan_test() {
-        let data = [
-            ("k [alphabet]_h ", "ཀ་alphabet ཧ་"),
-            ("[u]", "u"),
-            ("_[u]rjes[U]_[\\]_", " uརྗེསU \\ "),
-            ("\\u0f40", "ཀ"),
-            ("\\U00000f40", "ཀ"),
-            ("phyogs \\1\\0 bcu ", "ཕྱོགས་10་བཅུ་"),
-            ("\\u0f", "\\ཨུ༠ཕ༹"),
-        ];
-
-        data.iter().for_each(|td| {
-            let converter = EwtsConverter::create();
-            assert_eq!(converter.ewts_to_unicode(td.0), td.1);
-        });
-    }
-
-    // `w` after a syllable-initial `b` or `y` is looked up as a possible lower form while only one consonant precedes it; this used to underflow the token index (a panic in debug builds).
-    #[test]
-    fn etu_lower_form_after_first_consonant() {
-        let data = [("bw", "བཝ"), ("yw", "ཡཝ"), ("bwa", "བཝ"), ("bw ", "བཝ་")];
-
-        data.iter().for_each(|td| {
-            let converter = EwtsConverter::create();
-            assert_eq!(converter.ewts_to_unicode(td.0), td.1);
-        });
-    }
-}
+mod tests;
