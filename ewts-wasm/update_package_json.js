@@ -45,6 +45,11 @@ function renameMainFilesAsIndex(pckg) {
   pckg.main = "index.js"
   pckg.types = "index.d.ts"
 
+  // The form `npm publish` expects; otherwise it warns and fixes it itself.
+  if (pckg.repository) {
+    pckg.repository.url = 'git+' + pckg.repository.url.replace(/^git\+/, '').replace(/(\.git)?$/, '.git')
+  }
+
   if (pckg.sideEffects) {
     pckg.sideEffects = renameFilesInArr(pckg.sideEffects)
   }

@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "ewts-wasm"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ewts",
  "wasm-bindgen",

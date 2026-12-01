@@ -1,6 +1,6 @@
 [package]
 name = "ewts-wasm"
-version = "1.0.0"
+version = "1.0.1"
 description = "Converter between EWTS (Extended Wylie Transliteration Scheme) and Tibetan Unicode symbols (wasm lib)"
 categories = ["text-processing", "internationalization", "encoding", "localization", "wasm"]
 edition.workspace = true
